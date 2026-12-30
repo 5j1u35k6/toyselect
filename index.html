@@ -118,7 +118,7 @@ dialog ol{padding-inline-start:20px;margin:10px 0}dialog li{margin-bottom:6px}
   <h3>本期活動</h3>
   <p class="sub" id="promoPeriod"></p>
   <ol id="promoList"></ol>
-  <p class="sub">滿額門檻以商品原價小計計算。</p>
+  <p class="sub">滿額門檻以扣除活動折扣後的金額計算。</p>
   <div class="acts" style="margin-top:14px"><button class="pri" id="promoClose">知道了</button></div>
 </dialog>
 
@@ -205,30 +205,32 @@ function calc(){
   const lines=Object.entries(S.cart).filter(([id,q])=>q>0&&ITEMS[id]).map(([id,q])=>({...ITEMS[id],q}));
   const sub=lines.reduce((a,l)=>a+l.p*l.q,0);
   const count=k=>lines.filter(k).reduce((a,l)=>a+l.q,0);
-  const ds=[];
+  const ds=[];let base=sub;
   const pct=+S.extra,manual=pct>0&&pct<100;
   if(manual){const ex=Math.round(sub*(100-pct)/100);if(ex>0)ds.push(['其他折扣',`× ${+pct.toFixed(2)}%（${+(pct/10).toFixed(2)} 折）・不併用活動`,ex])}
   else{
-    best(lines).forEach(([p,k])=>ds.push([p.label,`${k} 組 × $${p.d.toLocaleString()}`,k*p.d]));
-    const tier=[...PROMO.tiers].reverse().find(([t])=>sub>=t);
+    best(lines,sub).forEach(([p,k])=>ds.push([p.label,`${k} 組 × $${p.d.toLocaleString()}`,k*p.d]));
+    base=sub-ds.reduce((a,d)=>a+d[2],0);
+    const tier=tierOf(base);
     if(tier)ds.push(['滿額折抵',`滿 $${tier[0].toLocaleString()} 折 $${tier[1].toLocaleString()}`,tier[1]]);
   }
   const off=ds.reduce((a,d)=>a+d[2],0);
-  const next=manual?null:PROMO.tiers.find(([t])=>sub<t);
-  return{lines,sub,ds,off,total:Math.max(0,sub-off),qty:lines.reduce((a,l)=>a+l.q,0),next};
+  const next=manual?null:PROMO.tiers.find(([t])=>base<t);
+  return{lines,sub,base,ds,off,total:Math.max(0,sub-off),qty:lines.reduce((a,l)=>a+l.q,0),next};
 }
 
 function hit(t,it,cat){return (!cat||it.cat===cat)&&(it.cat===t||it.gn===t||it.n===t)}
-function best(lines){
+function tierOf(x){return [...PROMO.tiers].reverse().find(([t])=>x>=t)}
+function best(lines,sub){
   const P=PROMO.list;if(!P.length)return[];
   const units=[];lines.forEach(l=>{for(let i=0;i<l.q;i++)units.push(l)});
   if(units.length>40)units.length=40;
   const score=units.map(u=>P.reduce((a,p)=>a+(p.reqs.some(q=>hit(q.t,u,q.cat))?1:0),0));
   const order=[...P.keys()].sort((a,b)=>(P[a].reqs.some(q=>q.cat||P[a].kind==='qty'&&!CATS.some(c=>c.c===q.t))?0:1)-(P[b].reqs.some(q=>q.cat||P[b].kind==='qty'&&!CATS.some(c=>c.c===q.t))?0:1));
   function take(p,used){const picked=[];for(const q of p.reqs){const c=units.map((u,i)=>i).filter(i=>!used[i]&&!picked.includes(i)&&hit(q.t,units[i],q.cat)).sort((a,b)=>score[a]-score[b]||units[a].p-units[b].p);if(c.length<q.n)return null;picked.push(...c.slice(0,q.n))}return picked}
-  let bestV=0,bestK=P.map(()=>0);const k=P.map(()=>0);
+  let bestV=-1,bestK=P.map(()=>0);const k=P.map(()=>0);
   (function dfs(j,used,v){
-    if(j===order.length){if(v>bestV){bestV=v;bestK=[...k]}return}
+    if(j===order.length){const tv=v+((tierOf(sub-v)||[0,0])[1]);if(tv>bestV){bestV=tv;bestK=[...k]}return}
     const p=P[order[j]],u=[...used],steps=[];
     for(;;){const t=take(p,u);if(!t)break;t.forEach(i=>u[i]=1);steps.push([...u])}
     for(let n=steps.length;n>=0;n--){k[order[j]]=n;dfs(j+1,n?steps[n-1]:used,v+n*p.d)}
@@ -271,7 +273,7 @@ function render(){
 }
 function totals(){
   const r=calc();
-  if($('sumTop')){$('sumTop').innerHTML=`<div><span>商品小計（${r.qty} 件）</span><span>${fmt(r.sub)}</span></div>`+r.ds.map(d=>`<div class="d"><span>${esc(d[0])}<small>${esc(d[1])}</small></span><span>−${fmt(d[2])}</span></div>`).join('')+(r.next?`<span class="hint">再買 ${fmt(r.next[0]-r.sub)} 可享滿 $${r.next[0].toLocaleString()} 折 $${r.next[1].toLocaleString()}</span>`:'');$('grand').textContent=fmt(r.total);const o=$('offLine');o.hidden=!r.off;o.innerHTML=r.off?`<span>共折</span><span>−${fmt(r.off)}</span>`:''}
+  if($('sumTop')){$('sumTop').innerHTML=`<div><span>商品小計（${r.qty} 件）</span><span>${fmt(r.sub)}</span></div>`+r.ds.map(d=>`<div class="d"><span>${esc(d[0])}<small>${esc(d[1])}</small></span><span>−${fmt(d[2])}</span></div>`).join('')+(r.next?`<span class="hint">再買 ${fmt(r.next[0]-r.base)} 可享滿 $${r.next[0].toLocaleString()} 折 $${r.next[1].toLocaleString()}</span>`:'');$('grand').textContent=fmt(r.total);const o=$('offLine');o.hidden=!r.off;o.innerHTML=r.off?`<span>共折</span><span>−${fmt(r.off)}</span>`:''}
   $('cnt').textContent=r.qty;
   $('dockTot').textContent=fmt(r.total);
   $('dockSub').textContent=r.off?`已折 ${fmt(r.off)}・原價 ${fmt(r.sub)}`:(r.qty?'點此或下一步查看明細':'點商品即加入清單');
